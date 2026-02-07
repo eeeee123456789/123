@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>מערכת משימות חכמה</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;700&display=swap" rel="stylesheet">
+    
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        body { font-family: 'Heebo', sans-serif; background-color: #f3f4f6; }
+        .task-card { transition: all 0.3s ease; }
+        .task-card:hover { transform: translateY(-2px); box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1); }
+        /* אנימציית טעינה */
+        .loader { border: 4px solid #f3f3f3; border-radius: 50%; border-top: 4px solid #4f46e5; width: 30px; height: 30px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+
+    <script type="importmap">
+    {
+      "imports": {
+        "react": "https://esm.sh/react@18.2.0",
+        "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+        "firebase/app": "https://www.gstatic.com/firebasejs/9.22.0/firebase-app.js",
+        "firebase/auth": "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js",
+        "firebase/firestore": "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js"
+      }
+    }
+    </script>
+    
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        import React, { useState, useEffect } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { initializeApp } from 'firebase/app';
+        import { getAuth, signInWithPopup, GoogleAuthProvider, signOut, onAuthStateChanged } from 'firebase/auth';
+        import { getFirestore, collection, addDoc, query, where, onSnapshot, updateDoc, doc, deleteDoc, orderBy } from 'firebase/firestore';
+
+        // --- כאן מדביקים את ההגדרות מ-FIREBASE ---
+const firebaseConfig = {
+          apiKey: "AIzaSyBkoe1MChzgkCi8tZPn0-MQRQxFUkAfruc",
+          authDomain: "mytasks-d648f.firebaseapp.com",
+          projectId: "mytasks-d648f",
+          storageBucket: "mytasks-d648f.firebasestorage.app",
+          messagingSenderId: "55633920098",
+          appId: "1:55633920098:web:8d7090f5b7ff3cd7f0113b"
+        };
+        // אתחול Firebase
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const googleProvider = new GoogleAuthProvider();
+
+        const App = () => {
+            const [user, setUser] = useState(null);
+            const [tasks, setTasks] = useState([]);
+            const [loading, setLoading] = useState(true);
+            
+            // טופס
+            const [newTask, setNewTask] = useState('');
+            const [priority, setPriority] = useState('Medium');
+            const [dueDate, setDueDate] = useState('');
+
+            useEffect(() => {
+                const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+                    setUser(currentUser);
+                    setLoading(false);
+                    if (currentUser) {
+                        subscribeToTasks(currentUser.uid);
+                    } else {
+                        setTasks([]);
+                    }
+                });
+                return () => unsubscribe();
+            }, []);
+
+            const subscribeToTasks = (userId) => {
+                const q = query(
+                    collection(db, "tasks"), 
+                    where("userId", "==", userId),
+                    orderBy("createdAt", "desc") // ממיין לפי תאריך יצירה (מהחדש לישן)
+                );
+                
+                onSnapshot(q, (snapshot) => {
+                    const tasksData = snapshot.docs.map(doc => ({
+                        id: doc.id,
+                        ...doc.data()
+                    }));
+                    
+                    // מיון נוסף: משימות שלא הושלמו קודם
+                    tasksData.sort((a, b) => Number(a.completed) - Number(b.completed));
+                    setTasks(tasksData);
+                });
+            };
+
+            const handleLogin = async () => {
+                try {
+                    await signInWithPopup(auth, googleProvider);
+                } catch (error) {
+                    alert("שגיאה בהתחברות: " + error.message);
+                }
+            };
+
+            const handleLogout = () => signOut(auth);
+
+            const addTask = async (e) => {
+                e.preventDefault();
+                if (!newTask.trim()) return;
+
+                try {
+                    await addDoc(collection(db, "tasks"), {
+                        text: newTask,
+                        priority: priority,
+                        dueDate: dueDate,
+                        completed: false,
+                        userId: user.uid,
+                        createdAt: new Date().toISOString() // שמירת תאריך כמחרוזת למיון קל
+                    });
+                    setNewTask('');
+                    setDueDate('');
+                } catch (error) {
+                    console.error("Error adding task: ", error);
+                }
+            };
+
+            const toggleComplete = async (id, currentStatus) => {
+                const taskRef = doc(db, "tasks", id);
+                await updateDoc(taskRef, {
+                    completed: !currentStatus
+                });
+            };
+
+            const deleteTask = async (id) => {
+                if(window.confirm("למחוק את המשימה?")) {
+                    await deleteDoc(doc(db, "tasks", id));
+                }
+            };
+
+            // עזרים לעיצוב לפי עדיפות
+            const getPriorityColor = (p) => {
+                switch(p) {
+                    case 'High': return 'border-red-500 bg-red-50';
+                    case 'Medium': return 'border-yellow-500 bg-yellow-50';
+                    case 'Low': return 'border-green-500 bg-green-50';
+                    default: return 'border-gray-200';
+                }
+            };
+
+            const getPriorityBadge = (p) => {
+                switch(p) {
+                    case 'High': return <span className="bg-red-100 text-red-800 text-xs font-bold px-2 py-1 rounded">דחוף</span>;
+                    case 'Medium': return <span className="bg-yellow-100 text-yellow-800 text-xs font-bold px-2 py-1 rounded">בינוני</span>;
+                    case 'Low': return <span className="bg-green-100 text-green-800 text-xs font-bold px-2 py-1 rounded">רגיל</span>;
+                    default: return null;
+                }
+            };
+
+            if (loading) return <div className="h-screen flex justify-center items-center"><div className="loader"></div></div>;
+
+            if (!user) {
+                return (
+                    <div className="min-h-screen flex flex-col justify-center items-center p-4 text-center">
+                        <div className="bg-white p-10 rounded-3xl shadow-2xl max-w-md w-full">
+                            <div className="text-indigo-600 text-6xl mb-4"><i className="fa-solid fa-list-check"></i></div>
+                            <h1 className="text-3xl font-bold mb-2 text-gray-800">ברוכים הבאים</h1>
+                            <p className="text-gray-500 mb-8">המקום שלך לניהול משימות, סדרי עדיפויות ומעקב חכם.</p>
+                            <button onClick={handleLogin} className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-xl transition flex items-center justify-center gap-3 shadow-lg">
+                                <i className="fa-brands fa-google"></i> התחבר עם Google
+                            </button>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="min-h-screen pb-10">
+                    {/* Header */}
+                    <header className="bg-white shadow-sm sticky top-0 z-10">
+                        <div className="max-w-4xl mx-auto px-4 py-4 flex justify-between items-center">
+                            <div className="flex items-center gap-3">
+                                <img src={user.photoURL} alt="User" className="w-10 h-10 rounded-full border-2 border-indigo-100" />
+                                <div>
+                                    <h2 className="text-sm font-bold text-gray-900">{user.displayName}</h2>
+                                    <p className="text-xs text-gray-500">מנהל המשימות שלך</p>
+                                </div>
+                            </div>
+                            <button onClick={handleLogout} className="text-gray-400 hover:text-red-500 transition p-2">
+                                <i className="fa-solid fa-right-from-bracket text-xl"></i>
+                            </button>
+                        </div>
+                    </header>
+
+                    <div className="max-w-4xl mx-auto px-4 mt-8">
+                        {/* Form */}
+                        <form onSubmit={addTask} className="bg-white p-6 rounded-2xl shadow-lg mb-8">
+                            <h3 className="text-lg font-bold mb-4 text-gray-700 flex items-center gap-2">
+                                <i className="fa-solid fa-plus-circle text-indigo-500"></i> משימה חדשה
+                            </h3>
+                            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+                                <div className="md:col-span-6">
+                                    <label className="text-xs text-gray-500 block mb-1">תיאור המשימה</label>
+                                    <input 
+                                        type="text" 
+                                        value={newTask}
+                                        onChange={(e) => setNewTask(e.target.value)}
+                                        placeholder="למשל: לסיים את הפרויקט..."
+                                        className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition"
+                                    />
+                                </div>
+                                <div className="md:col-span-2">
+                                    <label className="text-xs text-gray-500 block mb-1">עדיפות</label>
+                                    <select 
+                                        value={priority} 
+                                        onChange={(e) => setPriority(e.target.value)}
+                                        className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-3 focus:outline-none cursor-pointer"
+                                    >
+                                        <option value="High">דחוף</option>
+                                        <option value="Medium">בינוני</option>
+                                        <option value="Low">רגיל</option>
+                                    </select>
+                                </div>
+                                <div className="md:col-span-3">
+                                    <label className="text-xs text-gray-500 block mb-1">תאריך יעד</label>
+                                    <input 
+                                        type="date" 
+                                        value={dueDate}
+                                        onChange={(e) => setDueDate(e.target.value)}
+                                        className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-3 focus:outline-none"
+                                    />
+                                </div>
+                                <div className="md:col-span-1">
+                                    <button type="submit" className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-lg transition shadow-md">
+                                        <i className="fa-solid fa-check"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </form>
+
+                        {/* Stats */}
+                        <div className="flex gap-4 mb-6 overflow-x-auto pb-2">
+                            <div className="bg-white px-4 py-2 rounded-lg shadow-sm border border-gray-100 flex-1 min-w-[120px]">
+                                <span className="text-2xl font-bold text-indigo-600">{tasks.filter(t => !t.completed).length}</span>
+                                <p className="text-xs text-gray-500">משימות פתוחות</p>
+                            </div>
+                            <div className="bg-white px-4 py-2 rounded-lg shadow-sm border border-gray-100 flex-1 min-w-[120px]">
+                                <span className="text-2xl font-bold text-green-500">{tasks.filter(t => t.completed).length}</span>
+                                <p className="text-xs text-gray-500">הושלמו</p>
+                            </div>
+                        </div>
+
+                        {/* List */}
+                        <div className="space-y-3">
+                            {tasks.map(task => (
+                                <div key={task.id} className={`task-card group relative bg-white p-4 rounded-xl shadow-sm border-r-4 ${getPriorityColor(task.priority)} flex items-center justify-between`}>
+                                    <div className="flex items-center gap-4 flex-1">
+                                        <button 
+                                            onClick={() => toggleComplete(task.id, task.completed)}
+                                            className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition ${task.completed ? 'bg-green-500 border-green-500' : 'border-gray-300 hover:border-indigo-500'}`}
+                                        >
+                                            {task.completed && <i className="fa-solid fa-check text-white text-xs"></i>}
+                                        </button>
+                                        
+                                        <div className={`${task.completed ? 'opacity-40 grayscale' : ''} transition`}>
+                                            <div className="flex items-center gap-2 mb-1">
+                                                {getPriorityBadge(task.priority)}
+                                                {task.dueDate && (
+                                                    <span className="text-xs text-gray-400 bg-gray-100 px-2 py-0.5 rounded flex items-center gap-1">
+                                                        <i className="fa-regular fa-calendar"></i> {task.dueDate}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <p className={`font-medium text-gray-800 ${task.completed ? 'line-through' : ''}`}>
+                                                {task.text}
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    <button 
+                                        onClick={() => deleteTask(task.id)}
+                                        className="opacity-0 group-hover:opacity-100 text-gray-300 hover:text-red-500 transition px-3 py-2"
+                                    >
+                                        <i className="fa-regular fa-trash-can text-lg"></i>
+                                    </button>
+                                </div>
+                            ))}
+                            
+                            {tasks.length === 0 && (
+                                <div className="text-center py-10">
+                                    <div className="text-gray-200 text-6xl mb-3"><i className="fa-solid fa-clipboard-check"></i></div>
+                                    <p className="text-gray-400">אין משימות כרגע... אפשר לנוח!</p>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
